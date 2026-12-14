@@ -31,8 +31,10 @@ header h1{font-size:22px;flex:1}
 .big{font-size:clamp(40px,8vw,56px)}
 .lbl{color:var(--soft);font-size:14px}
 .delta{font-size:14px;margin-top:6px}
-.accts{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:14px;font-size:14px}
-.accts b{font-weight:600}
+.accts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px}
+.acct{display:grid;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 12px;gap:0;line-height:1.3}
+.acct span{font-size:13px;color:var(--soft)}.acct b{font-size:18px;font-variant-numeric:tabular-nums}.acct small{font-size:13px;color:var(--soft)}
+.acct.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
 .cats{display:grid;gap:8px}
 .cat{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) auto;gap:10px;align-items:center;min-height:32px;text-align:left;padding:0 6px;border-radius:8px}
 .cat:hover,.cat.on{background:var(--panel)}
@@ -105,6 +107,7 @@ label.ck input{width:22px;min-height:22px;height:22px}
       <div class="big" id="total">₹0</div>
       <div class="delta" id="delta"></div>
       <div class="delta" id="yen"></div>
+      <div class="lbl" style="margin-top:16px">Spent from each account · tap to filter</div>
       <div class="accts" id="accts"></div>
     </div>
     <div><div class="lbl" style="margin-bottom:6px">By category · tap to filter</div><div class="cats" id="cats"></div></div>
@@ -118,8 +121,8 @@ label.ck input{width:22px;min-height:22px;height:22px}
     <div class="tools">
       <input id="q" type="search" placeholder="Search all history" autocomplete="off">
       <div class="seg" id="seg">
-        <button data-f="spend" aria-pressed="true">Spending</button>
-        <button data-f="all" aria-pressed="false">All</button>
+        <button data-f="all" aria-pressed="true">All</button>
+        <button data-f="spend" aria-pressed="false">Spending</button>
         <button data-f="transfer" aria-pressed="false">Transfers</button>
         <button data-f="income" aria-pressed="false">Income</button>
       </div>
@@ -313,12 +316,14 @@ const today=()=>dstr(new Date());
 const inr=n=>'₹'+(Math.round(n*100)/100).toLocaleString('en-IN',{maximumFractionDigits:2});
 const ACCTS=['NIYO','Cash','HDFC','JP Post'];
 const DEFCATS=['Food & groceries','Eating out','Transport','Rent','Phone & internet','Utilities','Shopping','Subscriptions','Health','Entertainment','Travel','Education','Gifts','Bank fees','Other'];
-const S={txns:new Map(),recs:new Map(),rules:new Map(),settings:{},ok:{t:false,r:false,s:false},month:today().slice(0,7),filter:'spend',cat:null,q:'',edit:null,recEdit:null,syncing:false,genDone:false};
+const S={txns:new Map(),recs:new Map(),rules:new Map(),settings:{},ok:{t:false,r:false,s:false},month:today().slice(0,7),filter:'all',cat:null,acct:null,q:'',edit:null,recEdit:null,syncing:false,genDone:false};
 let db=null,undoFn=null,toastT=0;
 const cats=()=>{const c=(S.settings.categories&&S.settings.categories.length)?S.settings.categories:DEFCATS;return c};
 const rate=()=>+S.settings.jpyRate>0?+S.settings.jpyRate:0.58;
 const isJpy=t=>t.cur==='JPY'||(!t.cur&&t.account==='NIYO'&&t.src==='email'&&t.key!=='DCB CHARGE');
 const yen=n=>'¥'+Math.round(n).toLocaleString('en-IN');
+const yAmt=t=>t.jpy>0?+t.jpy:(+t.amount||0)/rate();
+const both=(rs,list)=>inr(rs)+' · '+(list.every(t=>t.jpy>0)&&list.length?'':'≈')+yen(list.reduce((s,t)=>s+yAmt(t),0));
 const yenOf=t=>t.jpy>0?yen(t.jpy):'≈'+yen((+t.amount||0)/rate());
 const live=()=>[...S.txns.values()].filter(t=>!t.deleted);
 const safeId=k=>String(k).replace(/[^A-Za-z0-9_\-~:@+]/g,'_').replace(/^_+|_+$/g,'').slice(0,150)||'x';
@@ -343,12 +348,13 @@ function renderHero(){
   const pn=monthName(shiftMonth(ym,-1),{month:'long'});
   $('delta').textContent=prev?(tot>prev?inr(tot-prev)+' more than '+pn:inr(prev-tot)+' less than '+pn)+' ('+inr(prev)+')':xs.length+' entries';
   const jx=xs.filter(isJpy);
-  $('yen').textContent=jx.length?'In yen: '+(jx.every(t=>t.jpy>0)?'':'≈')+yen(jx.reduce((s,t)=>s+(t.jpy>0?t.jpy:(+t.amount||0)/rate()),0))+' across '+jx.length+(jx.length===1?' payment':' payments'):'';
+  $('yen').textContent=(xs.length&&xs.every(t=>t.jpy>0)?'':'≈')+yen(xs.reduce((s,t)=>s+yAmt(t),0))+' in yen'+(jx.length?' ('+jx.length+(jx.length===1?' payment':' payments')+' made in Japan)':'');
   const byA={};xs.forEach(t=>byA[t.account||'Other']=(byA[t.account||'Other']||0)+(+t.amount||0));
-  $('accts').innerHTML=Object.entries(byA).sort((a,b)=>b[1]-a[1]).map(([a,v])=>`<span>${esc(a)} <b>${esc(inr(v))}</b></span>`).join('');
+  const allM=live().filter(t=>t.date&&t.date.startsWith(ym));
+  $('accts').innerHTML=[...ACCTS,...Object.keys(byA).filter(k=>!ACCTS.includes(k))].map(a=>{const n=allM.filter(t=>(t.account||'Other')===a).length;return `<button class="acct${S.acct===a?' on':''}" data-a="${esc(a)}" aria-pressed="${S.acct===a}"><span>${esc(a)}</span><b>${esc(inr(byA[a]||0))}</b><small>${esc((xs.filter(t=>(t.account||'Other')===a).every(t=>t.jpy>0)&&byA[a]?'':'≈')+yen(xs.filter(t=>(t.account||'Other')===a).reduce((s,t)=>s+yAmt(t),0)))} · ${n} ${n===1?'entry':'entries'}</small></button>`}).join('');
   const byC={};xs.forEach(t=>byC[t.category||'Uncategorized']=(byC[t.category||'Uncategorized']||0)+(+t.amount||0));
   const rows=Object.entries(byC).sort((a,b)=>b[1]-a[1]),max=rows.length?rows[0][1]:1;
-  $('cats').innerHTML=rows.length?rows.map(([c,v])=>`<button class="cat${S.cat===c?' on':''}" data-c="${esc(c)}" aria-pressed="${S.cat===c}"><span>${esc(c)}</span><i style="width:${Math.max(3,v/max*100)}%"></i><em>${esc(inr(v))}</em></button>`).join(''):'<div class="lbl">No spending recorded for this month yet.</div>';
+  $('cats').innerHTML=rows.length?rows.map(([c,v])=>`<button class="cat${S.cat===c?' on':''}" data-c="${esc(c)}" aria-pressed="${S.cat===c}"><span>${esc(c)}</span><i style="width:${Math.max(3,v/max*100)}%"></i><em>${esc(both(v,xs.filter(t=>(t.category||'Uncategorized')===c)))}</em></button>`).join(''):'<div class="lbl">No spending recorded for this month yet.</div>';
 }
 function rowHtml(t){
   const cls=t.type==='transfer'?' tr':t.type==='income'?' inc':'';
@@ -356,7 +362,7 @@ function rowHtml(t){
   const sign=t.type==='income'?'+':'';
   const kind=t.type==='transfer'?'Transfer':t.type==='income'?'Received':(t.src==='email'?'From email':t.src==='recurring'?'Monthly bill':'');
   const j=isJpy(t);
-  return `<button class="row${cls}" data-id="${esc(t.id)}"><span class="n">${esc(t.name||'Untitled')}</span><span class="a">${sign}${esc(j?yenOf(t):inr(+t.amount||0))}</span><span class="m"><span class="chip${unc?' unc':''}">${esc(t.category||'Uncategorized')}</span>${esc(t.account||'')}${t.note?' · '+esc(t.note):''}</span><span class="t">${esc(j?inr(+t.amount||0)+(kind?' · '+kind:''):kind)}</span></button>`;
+  return `<button class="row${cls}" data-id="${esc(t.id)}"><span class="n">${esc(t.name||'Untitled')}</span><span class="a">${sign}${esc(j?yenOf(t):inr(+t.amount||0))}</span><span class="m"><span class="chip${unc?' unc':''}">${esc(t.category||'Uncategorized')}</span>${esc(t.account||'')}${t.note?' · '+esc(t.note):''}</span><span class="t">${esc((j?inr(+t.amount||0):yenOf(t))+(kind?' · '+kind:''))}</span></button>`;
 }
 const tm=t=>{const m=/(\d+):(\d+):\d+ ([AP])M/.exec(t.time||'');return m?((+m[1]%12)+(m[3]==='P'?12:0))*60+ +m[2]:-1};
 function renderList(){
@@ -367,19 +373,20 @@ function renderList(){
   if(S.filter==='spend')xs=xs.filter(t=>t.type==='expense');
   else if(S.filter!=='all')xs=xs.filter(t=>t.type===S.filter);
   if(S.cat)xs=xs.filter(t=>(t.category||'Uncategorized')===S.cat);
+  if(S.acct)xs=xs.filter(t=>(t.account||'Other')===S.acct);
   xs.sort((a,b)=>(b.date||'').localeCompare(a.date||'')||tm(b)-tm(a)||(b.created||0)-(a.created||0));
   if(!xs.length){
     const none=!live().length;
     $('list').innerHTML=`<div class="list"><div class="empty"><h2>${none?'Nothing here yet':'No entries match'}</h2><p>${none?'Tap Sync email to import your HDFC and NIYO alerts. Add cash spends with + Add expense.':(q?'Try another search, or switch the filter to All.':'Nothing in this view for '+esc(monthName(S.month))+'.')}</p></div></div>`;return;}
   const groups=[];let cur=null;
   for(const t of xs){if(!cur||cur.d!==t.date){cur={d:t.date,items:[]};groups.push(cur)}cur.items.push(t)}
-  $('list').innerHTML=(S.cat?`<div class="lbl" style="margin-bottom:6px">Showing ${esc(S.cat)} · <button class="sec" id="clrcat" style="min-height:32px">Clear</button></div>`:'')+groups.map(g=>{
+  $('list').innerHTML=(S.cat||S.acct?`<div class="lbl" style="margin-bottom:6px">Showing ${esc([S.acct,S.cat].filter(Boolean).join(' · '))} · <button class="sec" id="clrcat" style="min-height:32px">Clear</button></div>`:'')+groups.map(g=>{
     const d=new Date(g.d+'T00:00:00');const sp=g.items.filter(t=>t.type==='expense').reduce((a,t)=>a+(+t.amount||0),0);
-    return `<div class="day"><span>${esc(isNaN(d)?g.d:d.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:q?'numeric':undefined}))}</span><span>${sp?esc(inr(sp)):''}</span></div><div class="list">${g.items.map(rowHtml).join('')}</div>`}).join('');
+    return `<div class="day"><span>${esc(isNaN(d)?g.d:d.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:q?'numeric':undefined}))}</span><span>${sp?esc(both(sp,g.items.filter(t=>t.type==='expense'))):''}</span></div><div class="list">${g.items.map(rowHtml).join('')}</div>`}).join('');
 }
 function renderRecs(){
   const rs=[...S.recs.values()].filter(r=>r.active!==false);
-  $('recs').innerHTML=rs.length?rs.map(r=>`<button class="rec row" data-r="${esc(r.id)}"><span class="n">${esc(r.name)}</span><span class="a">${esc(inr(+r.amount||0))}</span><span class="m">${esc(r.category)} · ${esc(r.account)} · every month on day ${esc(r.day)}</span><span class="t">since ${esc(monthName(r.from||S.month,{month:'short',year:'numeric'}))}</span></button>`).join(''):'<p>No monthly bills yet. Add your house rent and phone bill here.</p>';
+  $('recs').innerHTML=rs.length?rs.map(r=>`<button class="rec row" data-r="${esc(r.id)}"><span class="n">${esc(r.name)}</span><span class="a">${esc(inr(+r.amount||0))}</span><span class="m">${esc(r.category)} · ${esc(r.account)} · every month on day ${esc(r.day)}</span><span class="t">≈${esc(yen((+r.amount||0)/rate()))} · since ${esc(monthName(r.from||S.month,{month:'short',year:'numeric'}))}</span></button>`).join(''):'<p>No monthly bills yet. Add your house rent and phone bill here.</p>';
 }
 function renderSettings(){
   $('tags').innerHTML=cats().map(c=>`<span>${esc(c)}<button data-rm="${esc(c)}" aria-label="Remove ${esc(c)}">×</button></span>`).join('');
@@ -393,10 +400,11 @@ function renderSettings(){
 function opts(sel,list,val){const l=list.includes(val)||!val?list:[val,...list];sel.innerHTML=l.map(x=>`<option${x===val?' selected':''}>${esc(x)}</option>`).join('')}
 
 /* ---------- events ---------- */
-$('prev').onclick=()=>{S.month=shiftMonth(S.month,-1);S.cat=null;render()};
-$('next').onclick=()=>{S.month=shiftMonth(S.month,1);S.cat=null;render()};
-$('cats').onclick=e=>{const b=e.target.closest('.cat');if(!b)return;S.cat=S.cat===b.dataset.c?null:b.dataset.c;S.filter='spend';setSeg();render()};
-$('list').onclick=e=>{if(e.target.id==='clrcat'){S.cat=null;render();return}const r=e.target.closest('.row');if(r)openEdit(S.txns.get(r.dataset.id))};
+$('prev').onclick=()=>{S.month=shiftMonth(S.month,-1);render()};
+$('next').onclick=()=>{S.month=shiftMonth(S.month,1);render()};
+$('accts').onclick=e=>{const b=e.target.closest('.acct');if(!b)return;S.acct=S.acct===b.dataset.a?null:b.dataset.a;render()};
+$('cats').onclick=e=>{const b=e.target.closest('.cat');if(!b)return;S.cat=S.cat===b.dataset.c?null:b.dataset.c;render()};
+$('list').onclick=e=>{if(e.target.id==='clrcat'){S.cat=null;S.acct=null;render();return}const r=e.target.closest('.row');if(r)openEdit(S.txns.get(r.dataset.id))};
 $('q').oninput=e=>{S.q=e.target.value;renderList()};
 function setSeg(){for(const b of $('seg').children)b.setAttribute('aria-pressed',b.dataset.f===S.filter)}
 $('seg').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.filter=b.dataset.f;setSeg();renderList()};
