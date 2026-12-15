@@ -84,7 +84,7 @@ function importEmails_() {
     if (txns[id] || seen[id]) return; seen[id] = 1;
     const rule = rules[safeId_(x.key)];
     const d = { name: rule ? rule.name : x.name, amount: x.amount, date: x.date, category: rule ? rule.category : x.category, account: acct, type: rule ? rule.type || x.type : x.type, note: '', src: 'email', key: x.key, raw: x.raw, mid, created: Date.now() };
-    if (x.time) d.time = x.time; if (x.cur) d.cur = x.cur;
+    if (x.time) d.time = x.time; if (x.cur) d.cur = x.cur; if (x.ts) d.ts = x.ts;
     items.push({ col: 'txns', id, data: d });
   };
   const each = (query, fn) => { for (let start = 0; start < 2000; start += 100) { const th = GmailApp.search(query, start, 100); th.forEach(t => t.getMessages().forEach(fn)); if (th.length < 100) break; } };
@@ -121,12 +121,15 @@ const unent=s=>String(s||'').replace(/&(amp|lt|gt|quot|#39|nbsp);/g,m=>ENT[m]).r
 const num=s=>parseFloat(String(s).replace(/,/g,''));
 const ymd=(d,m,y)=>(y.length==2?'20'+y:y)+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0');
 const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+// IST date + 'hh:mm:ss AM' -> epoch ms
+function istTs(date,time){const m=/(\d+):(\d+):(\d+) ([AP])M/i.exec(time||'');const d=(date||'').split('-').map(Number);if(!m||d.length<3)return null;const h=(+m[1]%12)+(m[4].toUpperCase()==='P'?12:0);return Date.UTC(d[0],d[1]-1,d[2],h,+m[2],+m[3])-330*60000}
 function localDay(iso){const t=new Date(iso);if(isNaN(t))return '';return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')}
 const titleCase=s=>s.toLowerCase().replace(/\b([a-z])/g,c=>c.toUpperCase()).replace(/\b(Pvt|Ltd|India)\b/g,w=>w).trim();
 const GUESS=[[/spotify|netflix|prime video|hotstar|youtube|google play|apple|icloud|anthropic|openai|chatgpt/i,'Subscriptions'],[/swiggy|zomato|restaurant|cafe|eatclub|domino|mcdonald|kfc|starbucks/i,'Eating out'],[/blinkit|zepto|bigbasket|instamart|dmart|grocery|mart\b|seven-?elev|lawson|familymart|aeon|life\b|ok ?store|gyomu/i,'Food & groceries'],[/daiso|uniqlo|muji|don ?quijote|donki|bic ?camera|yodobashi/i,'Shopping'],[/uber|ola|rapido|metro|irctc|railway|petrol|fuel|fastag/i,'Transport'],[/amazon|flipkart|myntra|ajio|meesho|nykaa/i,'Shopping'],[/airtel|jio|vodafone|\bvi\b|bsnl|broadband/i,'Phone & internet'],[/pharma|apollo|medic|hospital|clinic|1mg/i,'Health'],[/bookmyshow|pvr|inox/i,'Entertainment'],[/electric|msedcl|bescom|water|gas/i,'Utilities']];
 const guessCat=s=>{for(const[r,c]of GUESS)if(r.test(s))return c;return 'Uncategorized'};
 // Returns null when the email is not a money movement.
-function parseHdfc(snippet,dateIso){
+function parseHdfc(snippet,dateIso){const x=parseHdfc0(snippet,dateIso);if(x){const ts=Date.parse(dateIso);if(!isNaN(ts))x.ts=ts}return x}
+function parseHdfc0(snippet,dateIso){
   const t=unent(snippet);const fallback=localDay(dateIso);let m;
   if(m=t.match(/(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?) is debited from your account ending (\w+) towards VPA (\S+) \(([^)]*)\) on (\d{1,2})-(\d{1,2})-(\d{2,4})/i)){
     const vpa=m[3].toLowerCase(),payee=m[4].trim(),amount=num(m[1]),date=ymd(m[5],m[6],m[7]);
@@ -151,7 +154,8 @@ function parseHdfc(snippet,dateIso){
   return null;
 }
 // DCB (NIYO) account alerts: full plain-text body needed, the snippet is only a disclaimer.
-function parseDcb(body){
+function parseDcb(body){const x=parseDcb0(body);if(x){const ts=istTs(x.date,x.time);if(ts)x.ts=ts}return x}
+function parseDcb0(body){
   const t=unent(body);let m;
   if(m=t.match(/was debited with INR\s*([\d,]+(?:\.\d+)?) on (\d{1,2})-(\d{1,2})-(\d{4}) (\d{1,2}:\d{2}:\d{2} [AP]M) IST at (.+?) \. Available Bal is INR\s*([\d,.]+)/i)){
     const parts=m[6].split('/').map(s=>s.trim());const merch=(parts[3]||parts[0]||'Card payment').trim(),loc=(parts[4]||'').trim();

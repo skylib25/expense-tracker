@@ -178,8 +178,9 @@ label.ck input{width:22px;min-height:22px;height:22px}
   <label>Name<input id="f-name" required autocomplete="off"></label>
   <div class="g2">
     <label>Amount<div class="inl"><select id="f-cur" style="width:5.2em;flex:none" aria-label="Currency"><option value="INR">₹</option><option value="JPY">¥</option></select><input id="f-amt" type="number" inputmode="decimal" step="0.01" min="0" required></div></label>
-    <label>Date<input id="f-date" type="date" required></label>
+    <label>Date (Japan)<input id="f-date" type="date" required></label>
   </div>
+  <label>Time (Japan time, optional)<input id="f-time" type="time"></label>
   <div class="raw" id="f-conv"></div>
   <div class="g2">
     <label>Category<select id="f-cat"></select></label>
@@ -221,12 +222,15 @@ const unent=s=>String(s||'').replace(/&(amp|lt|gt|quot|#39|nbsp);/g,m=>ENT[m]).r
 const num=s=>parseFloat(String(s).replace(/,/g,''));
 const ymd=(d,m,y)=>(y.length==2?'20'+y:y)+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0');
 const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+// IST date + 'hh:mm:ss AM' -> epoch ms
+function istTs(date,time){const m=/(\d+):(\d+):(\d+) ([AP])M/i.exec(time||'');const d=(date||'').split('-').map(Number);if(!m||d.length<3)return null;const h=(+m[1]%12)+(m[4].toUpperCase()==='P'?12:0);return Date.UTC(d[0],d[1]-1,d[2],h,+m[2],+m[3])-330*60000}
 function localDay(iso){const t=new Date(iso);if(isNaN(t))return '';return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')}
 const titleCase=s=>s.toLowerCase().replace(/\b([a-z])/g,c=>c.toUpperCase()).replace(/\b(Pvt|Ltd|India)\b/g,w=>w).trim();
 const GUESS=[[/spotify|netflix|prime video|hotstar|youtube|google play|apple|icloud|anthropic|openai|chatgpt/i,'Subscriptions'],[/swiggy|zomato|restaurant|cafe|eatclub|domino|mcdonald|kfc|starbucks/i,'Eating out'],[/blinkit|zepto|bigbasket|instamart|dmart|grocery|mart\b|seven-?elev|lawson|familymart|aeon|life\b|ok ?store|gyomu/i,'Food & groceries'],[/daiso|uniqlo|muji|don ?quijote|donki|bic ?camera|yodobashi/i,'Shopping'],[/uber|ola|rapido|metro|irctc|railway|petrol|fuel|fastag/i,'Transport'],[/amazon|flipkart|myntra|ajio|meesho|nykaa/i,'Shopping'],[/airtel|jio|vodafone|\bvi\b|bsnl|broadband/i,'Phone & internet'],[/pharma|apollo|medic|hospital|clinic|1mg/i,'Health'],[/bookmyshow|pvr|inox/i,'Entertainment'],[/electric|msedcl|bescom|water|gas/i,'Utilities']];
 const guessCat=s=>{for(const[r,c]of GUESS)if(r.test(s))return c;return 'Uncategorized'};
 // Returns null when the email is not a money movement.
-function parseHdfc(snippet,dateIso){
+function parseHdfc(snippet,dateIso){const x=parseHdfc0(snippet,dateIso);if(x){const ts=Date.parse(dateIso);if(!isNaN(ts))x.ts=ts}return x}
+function parseHdfc0(snippet,dateIso){
   const t=unent(snippet);const fallback=localDay(dateIso);let m;
   if(m=t.match(/(?:Rs\.?|INR)\s*([\d,]+(?:\.\d+)?) is debited from your account ending (\w+) towards VPA (\S+) \(([^)]*)\) on (\d{1,2})-(\d{1,2})-(\d{2,4})/i)){
     const vpa=m[3].toLowerCase(),payee=m[4].trim(),amount=num(m[1]),date=ymd(m[5],m[6],m[7]);
@@ -251,7 +255,8 @@ function parseHdfc(snippet,dateIso){
   return null;
 }
 // DCB (NIYO) account alerts: full plain-text body needed, the snippet is only a disclaimer.
-function parseDcb(body){
+function parseDcb(body){const x=parseDcb0(body);if(x){const ts=istTs(x.date,x.time);if(ts)x.ts=ts}return x}
+function parseDcb0(body){
   const t=unent(body);let m;
   if(m=t.match(/was debited with INR\s*([\d,]+(?:\.\d+)?) on (\d{1,2})-(\d{1,2})-(\d{4}) (\d{1,2}:\d{2}:\d{2} [AP]M) IST at (.+?) \. Available Bal is INR\s*([\d,.]+)/i)){
     const parts=m[6].split('/').map(s=>s.trim());const merch=(parts[3]||parts[0]||'Card payment').trim(),loc=(parts[4]||'').trim();
@@ -325,6 +330,11 @@ const yen=n=>'¥'+Math.round(n).toLocaleString('en-IN');
 const yAmt=t=>t.jpy>0?+t.jpy:(+t.amount||0)/rate();
 const both=(rs,list)=>inr(rs)+' · '+(list.every(t=>t.jpy>0)&&list.length?'':'≈')+yen(list.reduce((s,t)=>s+yAmt(t),0));
 const yenOf=t=>t.jpy>0?yen(t.jpy):'≈'+yen((+t.amount||0)/rate());
+const JST=9*3600e3;
+const tsOf=t=>t.ts>0?+t.ts:(t.time&&t.date?istTs(t.date,t.time):null);
+const jstParts=ms=>{const d=new Date(ms+JST);return {date:d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate()),h:d.getUTCHours(),m:d.getUTCMinutes()}};
+const dOf=t=>{const s=tsOf(t);return s?jstParts(s).date:(t.date||'')};
+const tStr=t=>{const s=tsOf(t);if(!s)return '';const p=jstParts(s);return ((p.h%12)||12)+':'+pad(p.m)+(p.h<12?' AM':' PM')+' JST'};
 const live=()=>[...S.txns.values()].filter(t=>!t.deleted);
 const safeId=k=>String(k).replace(/[^A-Za-z0-9_\-~:@+]/g,'_').replace(/^_+|_+$/g,'').slice(0,150)||'x';
 const monthName=(ym,opt)=>{const[y,m]=ym.split('-').map(Number);return new Date(y,m-1,1).toLocaleDateString('en-IN',opt||{month:'long',year:'numeric'})};
@@ -336,7 +346,7 @@ $('tundo').onclick=async()=>{const f=undoFn;$('toast').hidden=true;undoFn=null;i
 
 /* ---------- render ---------- */
 function render(){renderHero();renderList();renderRecs();renderSettings()}
-function monthSpend(ym){return live().filter(t=>t.type==='expense'&&t.date&&t.date.startsWith(ym))}
+function monthSpend(ym){return live().filter(t=>t.type==='expense'&&dOf(t).startsWith(ym))}
 function renderHero(){
   const ym=S.month,isNow=ym===today().slice(0,7);
   $('mlabel').textContent=monthName(ym,{month:'short',year:'numeric'});
@@ -350,7 +360,7 @@ function renderHero(){
   const jx=xs.filter(isJpy);
   $('yen').textContent=(xs.length&&xs.every(t=>t.jpy>0)?'':'≈')+yen(xs.reduce((s,t)=>s+yAmt(t),0))+' in yen'+(jx.length?' ('+jx.length+(jx.length===1?' payment':' payments')+' made in Japan)':'');
   const byA={};xs.forEach(t=>byA[t.account||'Other']=(byA[t.account||'Other']||0)+(+t.amount||0));
-  const allM=live().filter(t=>t.date&&t.date.startsWith(ym));
+  const allM=live().filter(t=>dOf(t).startsWith(ym));
   $('accts').innerHTML=[...ACCTS,...Object.keys(byA).filter(k=>!ACCTS.includes(k))].map(a=>{const n=allM.filter(t=>(t.account||'Other')===a).length;return `<button class="acct${S.acct===a?' on':''}" data-a="${esc(a)}" aria-pressed="${S.acct===a}"><span>${esc(a)}</span><b>${esc(inr(byA[a]||0))}</b><small>${esc((xs.filter(t=>(t.account||'Other')===a).every(t=>t.jpy>0)&&byA[a]?'':'≈')+yen(xs.filter(t=>(t.account||'Other')===a).reduce((s,t)=>s+yAmt(t),0)))} · ${n} ${n===1?'entry':'entries'}</small></button>`}).join('');
   const byC={};xs.forEach(t=>byC[t.category||'Uncategorized']=(byC[t.category||'Uncategorized']||0)+(+t.amount||0));
   const rows=Object.entries(byC).sort((a,b)=>b[1]-a[1]),max=rows.length?rows[0][1]:1;
@@ -362,24 +372,24 @@ function rowHtml(t){
   const sign=t.type==='income'?'+':'';
   const kind=t.type==='transfer'?'Transfer':t.type==='income'?'Received':(t.src==='email'?'From email':t.src==='recurring'?'Monthly bill':'');
   const j=isJpy(t);
-  return `<button class="row${cls}" data-id="${esc(t.id)}"><span class="n">${esc(t.name||'Untitled')}</span><span class="a">${sign}${esc(j?yenOf(t):inr(+t.amount||0))}</span><span class="m"><span class="chip${unc?' unc':''}">${esc(t.category||'Uncategorized')}</span>${esc(t.account||'')}${t.note?' · '+esc(t.note):''}</span><span class="t">${esc((j?inr(+t.amount||0):yenOf(t))+(kind?' · '+kind:''))}</span></button>`;
+  return `<button class="row${cls}" data-id="${esc(t.id)}"><span class="n">${esc(t.name||'Untitled')}</span><span class="a">${sign}${esc(j?yenOf(t):inr(+t.amount||0))}</span><span class="m"><span class="chip${unc?' unc':''}">${esc(t.category||'Uncategorized')}</span>${tStr(t)?esc(tStr(t))+' · ':''}${esc(t.account||'')}${t.note?' · '+esc(t.note):''}</span><span class="t">${esc((j?inr(+t.amount||0):yenOf(t))+(kind?' · '+kind:''))}</span></button>`;
 }
 const tm=t=>{const m=/(\d+):(\d+):\d+ ([AP])M/.exec(t.time||'');return m?((+m[1]%12)+(m[3]==='P'?12:0))*60+ +m[2]:-1};
 function renderList(){
   const q=S.q.trim().toLowerCase();
   let xs=live();
-  if(!q)xs=xs.filter(t=>t.date&&t.date.startsWith(S.month));
+  if(!q)xs=xs.filter(t=>dOf(t).startsWith(S.month));
   else xs=xs.filter(t=>[t.name,t.category,t.account,t.note,t.raw].join(' ').toLowerCase().includes(q));
   if(S.filter==='spend')xs=xs.filter(t=>t.type==='expense');
   else if(S.filter!=='all')xs=xs.filter(t=>t.type===S.filter);
   if(S.cat)xs=xs.filter(t=>(t.category||'Uncategorized')===S.cat);
   if(S.acct)xs=xs.filter(t=>(t.account||'Other')===S.acct);
-  xs.sort((a,b)=>(b.date||'').localeCompare(a.date||'')||tm(b)-tm(a)||(b.created||0)-(a.created||0));
+  xs.sort((a,b)=>dOf(b).localeCompare(dOf(a))||(tsOf(b)||0)-(tsOf(a)||0)||(b.created||0)-(a.created||0));
   if(!xs.length){
     const none=!live().length;
     $('list').innerHTML=`<div class="list"><div class="empty"><h2>${none?'Nothing here yet':'No entries match'}</h2><p>${none?'Tap Sync email to import your HDFC and NIYO alerts. Add cash spends with + Add expense.':(q?'Try another search, or switch the filter to All.':'Nothing in this view for '+esc(monthName(S.month))+'.')}</p></div></div>`;return;}
   const groups=[];let cur=null;
-  for(const t of xs){if(!cur||cur.d!==t.date){cur={d:t.date,items:[]};groups.push(cur)}cur.items.push(t)}
+  for(const t of xs){if(!cur||cur.d!==dOf(t)){cur={d:dOf(t),items:[]};groups.push(cur)}cur.items.push(t)}
   $('list').innerHTML=(S.cat||S.acct?`<div class="lbl" style="margin-bottom:6px">Showing ${esc([S.acct,S.cat].filter(Boolean).join(' · '))} · <button class="sec" id="clrcat" style="min-height:32px">Clear</button></div>`:'')+groups.map(g=>{
     const d=new Date(g.d+'T00:00:00');const sp=g.items.filter(t=>t.type==='expense').reduce((a,t)=>a+(+t.amount||0),0);
     return `<div class="day"><span>${esc(isNaN(d)?g.d:d.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short',year:q?'numeric':undefined}))}</span><span>${sp?esc(both(sp,g.items.filter(t=>t.type==='expense'))):''}</span></div><div class="list">${g.items.map(rowHtml).join('')}</div>`}).join('');
@@ -421,7 +431,7 @@ function openEdit(t){
   $('f-cur').value=j?'JPY':'INR';
   $('f-amt').value=t?(j?(t.jpy>0?t.jpy:Math.round((+t.amount||0)/rate())):t.amount):'';
   conv();
-  $('f-date').value=t?t.date:today();
+  {const s=t?tsOf(t):Date.now();if(s){const p=jstParts(s);$('f-date').value=p.date;$('f-time').value=pad(p.h)+':'+pad(p.m)}else{$('f-date').value=t?t.date:today();$('f-time').value=''}}
   opts($('f-cat'),['Uncategorized',...cats(),'Transfer','Income'],t?t.category||'Uncategorized':cats()[0]);
   opts($('f-acct'),ACCTS,t?t.account:'NIYO');
   $('f-type').value=t?t.type||'expense':'expense';
@@ -447,6 +457,7 @@ $('frm').onsubmit=async e=>{
   if(cur==='JPY'){const est=t&&isJpy(t)&&!(t.jpy>0)&&Math.round((+t.amount||0)/rate())===Math.round(amt);jpy=est?null:amt;inrAmt=(t&&t.src==='email')?+t.amount:Math.round(amt*rate()*100)/100}
   const d=Object.assign(base,{cur,amount:inrAmt,date:$('f-date').value,category:$('f-cat').value,account:$('f-acct').value,type:$('f-type').value,note:$('f-note').value.trim()});
   if(jpy)d.jpy=jpy;else delete d.jpy;
+  {const tv=$('f-time').value,dv=$('f-date').value;if(tv&&dv){const[y,mo,da]=dv.split('-').map(Number),[h,mi]=tv.split(':').map(Number);d.ts=Date.UTC(y,mo-1,da,h,mi)-JST;if(t&&tsOf(t)&&jstParts(tsOf(t)).date===dv){const o=jstParts(tsOf(t));if(o.h===h&&o.m===mi)d.ts=tsOf(t)}}else delete d.ts}
   if(t)d.edited=true;
   const id=t?t.id:'m_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   $('dlg').close();
@@ -517,7 +528,7 @@ $('since').onchange=e=>{saveSettings({since:e.target.value}).catch(()=>{})};
 $('rules').onclick=async e=>{const b=e.target.closest('[data-rule]');if(!b)return;try{await db.doc('rules/'+b.dataset.rule).delete()}catch(err){toast(String(err.message||err))}};
 $('csv').onclick=async()=>{
   const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
-  const rows=[['Date','Name','Amount (INR)','Yen','Category','Account','Type','Note','Source'],...live().sort((a,b)=>(a.date||'').localeCompare(b.date||'')).map(t=>[t.date,t.name,t.amount,isJpy(t)?(t.jpy>0?t.jpy:Math.round((+t.amount||0)/rate())):'',t.category,t.account,t.type,t.note,t.src])];
+  const rows=[['Date (Japan)','Time (Japan)','Name','Amount (INR)','Yen','Category','Account','Type','Note','Source'],...live().sort((a,b)=>dOf(a).localeCompare(dOf(b))||(tsOf(a)||0)-(tsOf(b)||0)).map(t=>[dOf(t),tStr(t),t.name,t.amount,isJpy(t)?(t.jpy>0?t.jpy:Math.round((+t.amount||0)/rate())):'',t.category,t.account,t.type,t.note,t.src])];
   try{await navigator.clipboard.writeText(rows.map(r=>r.map(q).join(',')).join('\n'));toast('Copied '+(rows.length-1)+' entries')}catch(err){toast('Copy was blocked by the browser')}
 };
 
@@ -552,6 +563,7 @@ async function sync(auto){
     const d={name:rule?rule.name:x.name,amount:x.amount,date:x.date,category:rule?rule.category:x.category,account:acct,type:rule?rule.type||x.type:x.type,note:'',src:'email',key:x.key,raw:x.raw,mid,created:Date.now()};
     if(x.time)d.time=x.time;
     if(x.cur)d.cur=x.cur;
+    if(x.ts)d.ts=x.ts;
     S.txns.set(id,Object.assign({id},d));await put(id,d);added++;
   };
   async function search(query,onThread){
